@@ -126,17 +126,43 @@ def sync_metadata(metadata_path: Path, *, dry_run: bool = False) -> dict[str, An
 
     _load_kaggle_env()
     from kagglesdk import KaggleClient
+    from kagglesdk.datasets.types.dataset_api_service import ApiUpdateDatasetMetadataRequest
 
     with KaggleClient() as client:
         # Envia via sessão autenticada do KaggleClient mantendo `isPrivate: false` explícito,
         # pois `KaggleObject.to_dict()` omite booleanos `False` por padrão.
-        http_client = client.datasets.dataset_api_client._http_client
+        http_client = client.datasets.dataset_api_client._client
         http_client._init_session()
-        url = http_client._get_request_url(
-            "datasets.DatasetApiService", "UpdateDatasetMetadata"
-        ).format_map({"owner_slug": owner_slug, "dataset_slug": dataset_slug})
-        resp = http_client._session.post(url, json=payload_dict, timeout=60)
-        resp.raise_for_status()
+
+        def _post_settings(cfg_payload: dict[str, Any]) -> dict[str, Any]:
+            upd_req = ApiUpdateDatasetMetadataRequest()
+            upd_req.owner_slug = owner_slug
+            upd_req.dataset_slug = dataset_slug
+            upd_req.settings = settings
+            prepared = http_client._prepare_request(
+                "datasets.DatasetApiService", "UpdateDatasetMetadata", upd_req
+            )
+            body_obj = json.loads(prepared.body)
+            body_obj["settings"] = cfg_payload
+            prepared.body = json.dumps(body_obj).encode("utf-8")
+            if "Content-Length" in prepared.headers:
+                prepared.headers["Content-Length"] = str(len(prepared.body))
+            env_settings = http_client._session.merge_environment_settings(
+                prepared.url, {}, None, None, None
+            )
+            resp = http_client._session.send(prepared, **env_settings)
+            resp.raise_for_status()
+            return resp.json() if resp.text.strip() else {}
+
+        res_body = _post_settings(payload_dict)
+        errors = res_body.get("errors") or []
+        if errors and any("collaborator usernames" in str(e).lower() for e in errors):
+            fallback_payload = dict(payload_dict)
+            fallback_payload.pop("collaborators", None)
+            res_body = _post_settings(fallback_payload)
+            errors = res_body.get("errors") or []
+        if errors:
+            raise RuntimeError(f"Erro ao atualizar metadados no Kaggle: {errors}")
 
         ds_req = ApiGetDatasetRequest()
         ds_req.owner_slug = owner_slug
