@@ -74,3 +74,19 @@ def test_table_yamls_consistency():
             assert t["camada"] in valid_layers, f"{yml.name} camada inválida: {t['camada']}"
             assert "descricao" in t, f"{yml.name} sem 'descricao'"
             assert "colunas" in t and len(t["colunas"]) > 0, f"{yml.name} sem colunas definidas"
+
+
+def test_sync_kaggle_metadata_dry_run():
+    """Valida a construção de DatasetSettings via scripts/sync_kaggle_metadata.py sem rede."""
+    from scripts.sync_kaggle_metadata import sync_metadata
+
+    summary = sync_metadata(METADATA_JSON, dry_run=True)
+    assert summary["dry_run"] is True
+    assert summary["owner_slug"] == "daniellmattos"
+    assert summary["dataset_slug"] == "tse-eleicoes-dados-v2"
+    assert summary["title"] == "TSE Eleições 2026: Camadas Bronze, Silver e Gold"
+    assert summary["is_private"] is False
+    assert summary["expected_update_frequency"] == "never"
+    assert any(lic.get("name") == "CC-BY-SA-4.0" for lic in summary["licenses"])
+    assert any(col.get("username") == "miolodados" for col in summary["collaborators"])
+    assert summary["description_chars"] > 1000
